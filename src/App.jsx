@@ -6,6 +6,7 @@ const pageItems = [
   { id: "dashboard", label: "Início", icon: "home" },
   { id: "subjects", label: "Matérias", icon: "book" },
   { id: "materials", label: "Materiais", icon: "folder" },
+  { id: "notes", label: "Anotações", icon: "note" },
   { id: "board", label: "Rascunhos", icon: "pencil" },
   { id: "calendar", label: "Agenda", icon: "calendar" },
   { id: "focus", label: "Foco", icon: "timer" },
@@ -19,12 +20,36 @@ const initialPreferences = {
   backgroundBlob: null,
   backgroundType: "image",
   backgroundName: "",
+  backgroundFit: "cover",
 };
+
+const THEMES = [
+  { id: "dark", label: "Escuro", sample: "theme-sample-dark", swatches: ["#151515", "#222222", "#f2f2f2"] },
+  { id: "light", label: "Claro", sample: "theme-sample-light", swatches: ["#d3d3d3", "#f5f5f5", "#222222"] },
+  { id: "ocean", label: "Oceano", sample: "theme-sample-ocean", swatches: ["#0b1e2e", "#155e75", "#5ec8e6"] },
+  { id: "forest", label: "Floresta", sample: "theme-sample-forest", swatches: ["#0e1f16", "#1d4d33", "#7ed491"] },
+  { id: "sunset", label: "Pôr do sol", sample: "theme-sample-sunset", swatches: ["#241610", "#7a3b1e", "#ff9a5c"] },
+  { id: "lavender", label: "Lavanda", sample: "theme-sample-lavender", swatches: ["#1d1630", "#4c3a86", "#b79cff"] },
+];
+const THEME_IDS = THEMES.map((theme) => theme.id);
+
+const BACKGROUND_FITS = [
+  { id: "cover", label: "Cobrir", description: "Preenche a tela sem distorcer" },
+  { id: "contain", label: "Ajustar", description: "Mostra a imagem inteira, sem cortar" },
+  { id: "blur", label: "Preencher com desfoque", description: "Fundo desfocado + imagem inteira por cima" },
+];
+const BACKGROUND_FIT_IDS = BACKGROUND_FITS.map((fit) => fit.id);
+
+function sortNotes(list) {
+  return [...list].sort((a, b) => (Number(b.pinned) - Number(a.pinned)) || b.updatedAt.localeCompare(a.updatedAt));
+}
 
 const iconPaths = {
   home: <><path d="m3 10 9-7 9 7" /><path d="M5 9v11h14V9M9 20v-6h6v6" /></>,
   book: <><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z" /><path d="M4 5.5v16M8 7h8M8 11h7" /></>,
   folder: <><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H10l2 2h7.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" /><path d="M3 9h18" /></>,
+  note: <><path d="M6 3h9l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" /><path d="M14 3v5h5M9 12h6M9 16h4" /></>,
+  pin: <><path d="M9 4h6l1 7 3 3v2H5v-2l3-3 1-7Z" /><path d="M12 16v5" /></>,
   calendar: <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M16 3v4M8 3v4M3 10h18" /></>,
   pencil: <><path d="m14 5 5 5M4 20l4.3-.9L19 8.4a2.1 2.1 0 0 0-3-3L5.3 16.1 4 20Z" /></>,
   timer: <><circle cx="12" cy="13" r="8" /><path d="M12 9v4l2.5 1.5M9 2h6M12 2v3M18.5 6.5 20 5" /></>,
@@ -64,12 +89,24 @@ function formatDate(dateString, options = { day: "numeric", month: "long", year:
   return new Date(`${dateString}T12:00:00`).toLocaleDateString("pt-BR", options);
 }
 
+function formatDateTime(isoString) {
+  if (!isoString) return "";
+  return new Date(isoString).toLocaleString("pt-BR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
 function App() {
   const [page, setPage] = useState("dashboard");
   const [subjects, setSubjects] = useState([]);
   const [materials, setMaterials] = useState([]);
   const [drafts, setDrafts] = useState([]);
   const [events, setEvents] = useState([]);
+  const [notes, setNotes] = useState([]);
+  const [noteSearch, setNoteSearch] = useState("");
+  const [noteTitle, setNoteTitle] = useState("");
+  const [noteSubject, setNoteSubject] = useState("");
+  const [noteBody, setNoteBody] = useState("");
+  const [editingNoteId, setEditingNoteId] = useState(null);
+  const [confirmDeleteNoteId, setConfirmDeleteNoteId] = useState(null);
   const [stats, setStats] = useState(initialStats);
   const [preferences, setPreferences] = useState(initialPreferences);
   const [customBackgroundUrl, setCustomBackgroundUrl] = useState("");
@@ -108,14 +145,16 @@ function App() {
       listRecords("materials"),
       listRecords("drafts"),
       listRecords("events"),
+      listRecords("notes"),
       listRecords("stats"),
       listRecords("subjects"),
       listRecords("settings"),
-    ]).then(([savedMaterials, savedDrafts, savedEvents, savedStats, savedSubjects, savedSettings]) => {
+    ]).then(([savedMaterials, savedDrafts, savedEvents, savedNotes, savedStats, savedSubjects, savedSettings]) => {
       if (!active) return;
       setMaterials(savedMaterials.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
       setDrafts(savedDrafts.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
       setEvents(savedEvents.sort((a, b) => `${a.date}T${a.time}`.localeCompare(`${b.date}T${b.time}`)));
+      setNotes(sortNotes(savedNotes));
       setSubjects(savedSubjects.sort((a, b) => a.name.localeCompare(b.name, "pt-BR")));
       if (savedStats[0]) setStats(savedStats[0]);
       if (savedSettings[0]) {
@@ -123,9 +162,10 @@ function App() {
         setPreferences({
           ...initialPreferences,
           ...saved,
-          theme: saved.theme === "light" ? "light" : "dark",
+          theme: THEME_IDS.includes(saved.theme) ? saved.theme : "dark",
           backgroundMode: ["default", "none", "custom"].includes(saved.backgroundMode) ? saved.backgroundMode : "default",
           backgroundType: saved.backgroundType === "video" ? "video" : "image",
+          backgroundFit: BACKGROUND_FIT_IDS.includes(saved.backgroundFit) ? saved.backgroundFit : "cover",
         });
       }
       setPreferencesLoaded(true);
@@ -186,6 +226,12 @@ function App() {
     const term = search.trim().toLocaleLowerCase("pt-BR");
     return materials.filter((material) => `${material.title} ${material.description} ${material.subject}`.toLocaleLowerCase("pt-BR").includes(term));
   }, [materials, search]);
+
+  const filteredNotes = useMemo(() => {
+    const term = noteSearch.trim().toLocaleLowerCase("pt-BR");
+    if (!term) return notes;
+    return notes.filter((note) => `${note.title} ${note.body} ${note.subject}`.toLocaleLowerCase("pt-BR").includes(term));
+  }, [notes, noteSearch]);
 
   const xpLevel = Math.floor(stats.xp / 100) + 1;
   const levelProgress = stats.xp % 100;
@@ -402,6 +448,74 @@ function App() {
     }
   }
 
+  function resetNoteForm() {
+    setEditingNoteId(null);
+    setNoteTitle("");
+    setNoteSubject("");
+    setNoteBody("");
+  }
+
+  async function saveNote(event) {
+    event.preventDefault();
+    const title = noteTitle.trim();
+    if (!title) {
+      report("Dê um título para a anotação.");
+      return;
+    }
+    const now = new Date().toISOString();
+    const existing = notes.find((note) => note.id === editingNoteId);
+    const note = {
+      id: editingNoteId ?? crypto.randomUUID(),
+      title,
+      subject: noteSubject,
+      body: noteBody.trim(),
+      pinned: existing?.pinned ?? false,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    };
+    try {
+      await saveRecord("notes", note);
+      setNotes((current) => sortNotes([note, ...current.filter((item) => item.id !== note.id)]));
+      resetNoteForm();
+      report("Anotação salva.");
+    } catch (storageError) {
+      report(`Não foi possível salvar a anotação: ${storageError.message}`);
+    }
+  }
+
+  function editNote(note) {
+    setEditingNoteId(note.id);
+    setNoteTitle(note.title);
+    setNoteSubject(note.subject ?? "");
+    setNoteBody(note.body ?? "");
+  }
+
+  async function togglePinNote(note) {
+    const updated = { ...note, pinned: !note.pinned };
+    try {
+      await saveRecord("notes", updated);
+      setNotes((current) => sortNotes(current.map((item) => (item.id === note.id ? updated : item))));
+    } catch (storageError) {
+      report(`Não foi possível fixar a anotação: ${storageError.message}`);
+    }
+  }
+
+  async function deleteNote(note) {
+    if (confirmDeleteNoteId !== note.id) {
+      setConfirmDeleteNoteId(note.id);
+      window.setTimeout(() => setConfirmDeleteNoteId((current) => (current === note.id ? null : current)), 4000);
+      return;
+    }
+    setConfirmDeleteNoteId(null);
+    try {
+      await removeRecord("notes", note.id);
+      setNotes((current) => current.filter((item) => item.id !== note.id));
+      if (editingNoteId === note.id) resetNoteForm();
+    } catch (storageError) {
+      report(`Não foi possível remover a anotação: ${storageError.message}`);
+    }
+  }
+
   function startNewTimer() {
     setTimerRunning(false);
     setSecondsLeft(timerMinutes * 60);
@@ -463,7 +577,7 @@ function App() {
       : `url("${backgroundImage}")`;
 
   return (
-    <div className={`app-shell theme-${preferences.theme} ${hasVideoBackground ? "has-video-background" : ""}`} style={{ "--background-image": backgroundValue }}>
+    <div className={`app-shell theme-${preferences.theme} ${hasVideoBackground ? "has-video-background" : ""}`} data-theme={preferences.theme} data-background-fit={preferences.backgroundFit} style={{ "--background-image": backgroundValue }}>
       {hasVideoBackground && (
         <video
           aria-hidden="true"
@@ -512,7 +626,7 @@ function App() {
           </label>
         </header>
 
-        <div className="page-content">
+        <div className="page-content page-enter" key={page}>
           {page === "dashboard" && (
             <>
               <section className="welcome-row">
@@ -524,9 +638,9 @@ function App() {
                 <button className="light-button" onClick={() => setPage("materials")} type="button"><Icon name="upload" size={17} /> Adicionar PDF</button>
               </section>
               <section className="stats-grid">
-                <article className="glass-panel stat-card"><span className="stat-label">MATERIAIS</span><strong>{materials.length}</strong><span className="stat-caption">PDFs na sua biblioteca</span></article>
-                <article className="glass-panel stat-card"><span className="stat-label">TEMPO DE FOCO</span><strong>{stats.minutes}<small> min</small></strong><span className="stat-caption">{stats.sessions} sessões concluídas</span></article>
-                <article className="glass-panel stat-card"><span className="stat-label">SEU NÍVEL</span><strong>{xpLevel}<small> nível</small></strong><div className="xp-track"><span style={{ width: `${levelProgress}%` }} /></div><span className="stat-caption">{levelProgress}/100 XP para o próximo</span></article>
+                <article className="glass-panel stat-card stagger-item" style={{ animationDelay: "0ms" }}><span className="stat-label">MATERIAIS</span><strong>{materials.length}</strong><span className="stat-caption">PDFs na sua biblioteca</span></article>
+                <article className="glass-panel stat-card stagger-item" style={{ animationDelay: "70ms" }}><span className="stat-label">TEMPO DE FOCO</span><strong>{stats.minutes}<small> min</small></strong><span className="stat-caption">{stats.sessions} sessões concluídas</span></article>
+                <article className="glass-panel stat-card stagger-item" style={{ animationDelay: "140ms" }}><span className="stat-label">SEU NÍVEL</span><strong>{xpLevel}<small> nível</small></strong><div className="xp-track"><span style={{ width: `${levelProgress}%` }} /></div><span className="stat-caption">{levelProgress}/100 XP para o próximo</span></article>
               </section>
               <ResizablePanels className="dashboard-grid" defaultSize={58} min={36} max={75}>
                 <article className="glass-panel dashboard-card">
@@ -628,6 +742,44 @@ function App() {
             </section>
           )}
 
+          {page === "notes" && (
+            <section className="page-section">
+              <PageHeading eyebrow="SUAS ANOTAÇÕES" title="Anotações" subtitle="Escreva resumos, lembretes e ideias, e fixe as mais importantes." />
+              <ResizablePanels className="notes-layout" defaultSize={38} min={28} max={57}>
+                <form className="glass-panel note-form" onSubmit={saveNote}>
+                  <div className="section-heading"><div><p className="eyebrow">{editingNoteId ? "EDITANDO ANOTAÇÃO" : "NOVA ANOTAÇÃO"}</p><h2>{editingNoteId ? "Editar anotação" : "Escrever anotação"}</h2></div><span className="upload-icon"><Icon name="note" size={20} /></span></div>
+                  <label className="form-field"><span>Título</span><input onChange={(event) => setNoteTitle(event.target.value)} placeholder="Ex.: Resumo da aula de biologia" required value={noteTitle} /></label>
+                  <label className="form-field"><span>Matéria</span><select onChange={(event) => setNoteSubject(event.target.value)} value={noteSubject}><option value="">Sem matéria</option>{subjects.map((subject) => <option key={subject.id} value={subject.name}>{subject.name}</option>)}</select></label>
+                  <label className="form-field"><span>Conteúdo</span><textarea onChange={(event) => setNoteBody(event.target.value)} placeholder="Escreva sua anotação aqui..." rows="7" value={noteBody} /></label>
+                  <button className="light-button full-button" type="submit"><Icon name="check" size={16} /> {editingNoteId ? "Salvar alterações" : "Salvar anotação"}</button>
+                  {editingNoteId && <button className="quiet-button note-cancel-button" onClick={resetNoteForm} type="button">Cancelar edição</button>}
+                </form>
+                <div className="library-column">
+                  <div className="library-heading"><div><h2>Minhas anotações</h2><p>{notes.length} {notes.length === 1 ? "anotação" : "anotações"} salvas · {notes.filter((note) => note.pinned).length} fixadas</p></div><label className="compact-search"><Icon name="search" size={15} /><input aria-label="Buscar anotações" onChange={(event) => setNoteSearch(event.target.value)} placeholder="Buscar..." value={noteSearch} /></label></div>
+                  <div className="notes-list">
+                    {filteredNotes.length ? filteredNotes.map((note, index) => (
+                      <article className="glass-panel note-card stagger-item" key={note.id} style={{ animationDelay: `${Math.min(index, 8) * 45}ms` }}>
+                        <div className="note-card-head">
+                          <div className="note-card-title"><strong>{note.title}</strong>{note.subject && <span className="note-subject">{note.subject}</span>}</div>
+                          {note.pinned && <span className="pinned-badge"><Icon name="pin" size={12} /> Fixada</span>}
+                        </div>
+                        <p className="note-body">{note.body || "Sem conteúdo."}</p>
+                        <div className="note-card-footer">
+                          <small>Atualizada em {formatDateTime(note.updatedAt)}</small>
+                          <span className="note-actions">
+                            <button aria-label={note.pinned ? `Desafixar ${note.title}` : `Fixar ${note.title}`} aria-pressed={note.pinned} className={`icon-button ${note.pinned ? "note-pinned" : ""}`} onClick={() => togglePinNote(note)} title={note.pinned ? "Desafixar" : "Fixar"} type="button"><Icon name="pin" size={15} /></button>
+                            <button aria-label={`Editar ${note.title}`} className="icon-button" onClick={() => editNote(note)} title="Editar" type="button"><Icon name="pencil" size={15} /></button>
+                            <button aria-label={`Remover ${note.title}`} className={`icon-button note-delete-button ${confirmDeleteNoteId === note.id ? "confirming" : ""}`} onClick={() => deleteNote(note)} title={confirmDeleteNoteId === note.id ? "Clique de novo para confirmar" : "Remover"} type="button">{confirmDeleteNoteId === note.id ? "Excluir?" : <Icon name="trash" size={15} />}</button>
+                          </span>
+                        </div>
+                      </article>
+                    )) : <EmptyState icon="note" title={noteSearch ? "Nenhuma anotação encontrada" : "Nenhuma anotação ainda"} body={noteSearch ? "Tente buscar por outro termo." : "Escreva sua primeira anotação ao lado."} />}
+                  </div>
+                </div>
+              </ResizablePanels>
+            </section>
+          )}
+
           {page === "board" && (
             <section className="page-section">
               <PageHeading eyebrow="ANOTAÇÕES DE AULA" title="Rascunhos" subtitle="Desenhe, faça cálculos e salve suas anotações com a data." />
@@ -686,7 +838,7 @@ function App() {
             <section className="page-section focus-page">
               <PageHeading eyebrow="MODO CONCENTRAÇÃO" title="Foco" subtitle="Faça uma pausa nas distrações e avance no seu ritmo." />
               <ResizablePanels className="focus-layout" defaultSize={62} min={42} max={78}>
-                <section className="glass-panel timer-card">
+                <section className={`glass-panel timer-card ${timerRunning ? "timer-running" : ""}`}>
                   <p className="eyebrow">SESSÃO DE ESTUDO</p>
                   <div aria-live="polite" className="timer-display">{String(Math.floor(secondsLeft / 60)).padStart(2, "0")}<span>:</span>{String(secondsLeft % 60).padStart(2, "0")}</div>
                   <p className="timer-caption">{timerRunning ? "Você está indo muito bem. Continue!" : secondsLeft === 0 ? "Sessão concluída. Bom trabalho!" : "Um pouco de foco já faz diferença."}</p>
@@ -710,10 +862,7 @@ function App() {
                   <h2>Tema</h2>
                   <p className="settings-description">Escolha como a plataforma aparece neste dispositivo.</p>
                   <div className="theme-choices">
-                    {[
-                      { id: "dark", label: "Escuro", sample: "theme-sample-dark" },
-                      { id: "light", label: "Claro", sample: "theme-sample-light" },
-                    ].map((theme) => (
+                    {THEMES.map((theme) => (
                       <button
                         aria-pressed={preferences.theme === theme.id}
                         className={`theme-choice ${preferences.theme === theme.id ? "selected" : ""}`}
@@ -723,6 +872,7 @@ function App() {
                         type="button"
                       >
                         <span className={`theme-sample ${theme.sample}`}><i /><i /><i /></span>
+                        <span className="theme-swatches">{theme.swatches.map((color) => <i key={color} style={{ background: color }} />)}</span>
                         <strong>{theme.label}</strong>
                         <span className="choice-indicator">{preferences.theme === theme.id ? <Icon name="check" size={13} /> : null}</span>
                       </button>
@@ -777,6 +927,25 @@ function App() {
                   <button className="quiet-button upload-background-button" disabled={!preferencesLoaded} onClick={() => backgroundInputRef.current?.click()} type="button">
                     <Icon name="upload" size={15} /> {customBackgroundUrl ? "Trocar mídia" : "Enviar imagem, GIF ou vídeo"}
                   </button>
+                  <div className="background-fit-group">
+                    <p className="eyebrow">AJUSTE DO FUNDO</p>
+                    <p className="settings-description">Escolha como a imagem ou o vídeo se encaixa na tela. No celular, o fundo rola junto com a página para não cortar a imagem.</p>
+                    <div className="background-fit-choices">
+                      {BACKGROUND_FITS.map((fit) => (
+                        <button
+                          aria-pressed={preferences.backgroundFit === fit.id}
+                          className={`fit-choice ${preferences.backgroundFit === fit.id ? "selected" : ""}`}
+                          disabled={!preferencesLoaded}
+                          key={fit.id}
+                          onClick={() => savePreferences({ backgroundFit: fit.id })}
+                          type="button"
+                        >
+                          <strong>{fit.label}</strong>
+                          <span>{fit.description}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </section>
               </div>
             </section>

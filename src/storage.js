@@ -1,6 +1,6 @@
 const DATABASE_NAME = "organiza-estudos";
-const DATABASE_VERSION = 3;
-const STORE_NAMES = ["materials", "drafts", "events", "stats", "subjects", "settings"];
+const DATABASE_VERSION = 4;
+const STORE_NAMES = ["materials", "drafts", "events", "stats", "subjects", "settings", "notes"];
 
 let databasePromise;
 
